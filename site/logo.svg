@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="16 14 68 72" fill="none">
+  <style>
+    .body { fill: #3E5C76; }
+    .paper { fill: #F7F9FC; stroke: #3E5C76; }
+    .ink { stroke: #3E5C76; }
+    .rune { stroke: #F7F9FC; }
+    @media (prefers-color-scheme: dark) {
+      .body { fill: #264965; stroke: #A5CBEB; stroke-width: 1.2; }
+      .paper { fill: #CEE5FA; stroke: #264965; }
+      .ink { stroke: #264965; }
+      .rune { stroke: #CEE5FA; }
+    }
+  </style>
+  <!-- Printer body with transparent horizontal paper slot cutout -->
+  <path class="body" fill-rule="evenodd" d="M28.7 30.2 H71.3 A8.5 8.5 0 0 1 79.8 38.7 V74.7 A8.5 8.5 0 0 1 71.3 83.2 H28.7 A8.5 8.5 0 0 1 20.2 74.7 V38.7 A8.5 8.5 0 0 1 28.7 30.2 Z M29.1 38.0 H70.9 A1.9 1.9 0 0 1 70.9 41.8 H29.1 A1.9 1.9 0 0 1 29.1 38.0 Z"/>
+  <!-- Receipt paper with serrated top edge emerging from the slot -->
+  <path class="paper" stroke-width="1.6" stroke-linejoin="round" d="M31.9 39.8 V17.3 L34.9 19.6 L37.9 17.3 L41.0 19.6 L44.0 17.3 L47.0 19.6 L50.0 17.3 L53.0 19.6 L56.0 17.3 L59.0 19.6 L62.1 17.3 L65.1 19.6 L68.1 17.3 V39.8 Z"/>
+  <!-- Printed lines on receipt -->
+  <path class="ink" stroke-width="1.6" stroke-linecap="round" d="M37.4 26.8 H62.4 M37.4 32.0 H55.5"/>
+  <!-- Bluetooth symbol -->
+  <path class="rune" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M46.2 65.5 L53.8 72.1 L49.8 75.5 V62.1 L53.8 65.5 L46.2 72.1"/>
+</svg>
