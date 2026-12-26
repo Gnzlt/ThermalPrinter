@@ -453,7 +453,14 @@
       refresh();
     };
     try {
-      await candidate.start();
+      const other = await candidate.start();
+      if (other) {
+        candidate.detach();
+        rememberForDevice(connectedDeviceName, other);
+        applyModel(other);
+        await liveTransport.reconfigure?.(other.setup, { smallPackets: $("small-packets").checked });
+        return await attachPrinter(liveTransport, other);
+      }
       await candidate.check();
       if (candidate.setup.family === "yhk" && candidate.status?.dots && candidate.status.dots !== 384) {
         throw new Error(`This printer is ${candidate.status.dots} dots wide. Expected 384 dots for this YHK printer.`);

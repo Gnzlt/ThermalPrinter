@@ -714,6 +714,118 @@ test("niimbot session: D11 probe resolves d110 and d11_v1, paper fault sends F3 
   await assert.rejects(dropPrinter.print(samplePage(96, 8), { paper: model.defaultPaper }), { code: "lost" });
 });
 
+// ---- Newer NIIMBOT printers
+
+// Behaves like the real ones: a B1 prints nothing unless it was asked about itself first, only some
+// models take several packets in one write, and none of them says so when part of a label got lost.
+function niimbotSim(key, { number, loseFrom = Infinity, onPacket = () => false } = {}) {
+  const { setup } = catalog.getModel(key);
+  const frame = pocket.niimbot, b1 = setup.variant === "b1";
+  const sim = new SimTransport({ chunk: 180 });
+  Object.assign(sim, { asked: new Set(), rows: [], commands: [], pages: 0, size: null });
+  sim.onSend = (bytes) => {
+    const packets = new pocket.NiimbotReader().push(bytes);
+    assert.ok(packets.length, "each write holds whole packets");
+    assert.equal(packets.reduce((n, p) => n + p.data.length + 7, packets[0].command === 0xc1 ? 1 : 0), bytes.length);
+    assert.ok(packets.length === 1 || setup.bundle, `${key} takes one packet at a time`);
+    for (const { command, data } of packets) {
+      sim.commands.push(command);
+      if (onPacket(sim, command, data)) continue;
+      const reply = (code, ...values) => sim.emit(frame(code, values));
+      if (command === 0xc1) reply(0xc2, 1);
+      else if (command === 0xa5) reply(0xb5, ...new Array(11).fill(0), 3, 2);
+      else if (command === 0x40) {
+        sim.asked.add(data[0]);
+        if (data[0] === 8) reply(0x48, ...be16(number ?? setup.numbers[0]));
+        else reply(0x40 + data[0], 1);
+      } else if (command === 0xdc) reply(0xd9, 0x1f, 0x50, setup.percent ? 80 : 3, 0x48, 0, 0, 1, 0, 0);
+      else if (command === 0x21) { sim.density = data[0]; reply(0x31, 1); }
+      else if (command === 0x23) reply(0x33, 1);
+      else if (command === 0x01) { assert.equal(data.length, b1 ? 7 : 9); sim.pages = 0; reply(0x02, 1); }
+      else if (command === 0x03) { assert.ok(b1); reply(0x04, 1); }
+      else if (command === 0x13) {
+        assert.equal(data.length, b1 ? 6 : 13);
+        sim.size = { height: (data[0] << 8) | data[1], width: (data[2] << 8) | data[3] };
+        sim.rows = [];
+        reply(0x14, 1);
+      } else if (command === 0x84 || command === 0x85) {
+        const y = (data[0] << 8) | data[1], times = command === 0x84 ? data[2] : data[5];
+        assert.ok(times <= 200);
+        if (command === 0x85) assert.equal((data[4] << 8) | data[3], data.slice(6).reduce((n, b) => n + b.toString(2).replaceAll("0", "").length, 0));
+        for (let i = 0; i < times; i++) if (y + i < loseFrom) sim.rows[y + i] = command === 0x84 ? [] : [...data.slice(6)];
+      } else if (command === 0xe3) {
+        if (b1 && sim.asked.size < 8) continue;
+        reply(0xd3, ...be16(sim.rows.length - 1), 1);
+        reply(0xe4, 1);
+        sim.pages = 1;
+      } else if (command === 0xa3) reply(0xb3, 0, sim.pages, 100, 0, 0, 0, 0, 0, 0, 0);
+      else if (command === 0xf3) reply(0xf4, 1);
+      else assert.fail(`unexpected command ${command.toString(16)}`);
+    }
+  };
+  return sim;
+}
+const newerNiimbots = ["b1", "b1_pro", "b2_pro", "m2_h", "d11_h", "d110_m", "n1"].map((key) => `niimbot_${key}`);
+
+test("newer niimbots: every model prints every label size whole, and gives its battery", async () => {
+  await Promise.all(newerNiimbots.map(async (key) => {
+    const model = catalog.getModel(key), sim = niimbotSim(key);
+    const printer = new Printer(sim, model.setup, model.papers);
+    assert.equal(await printer.start(), undefined);
+    assert.deepEqual(printer.status, { battery: model.setup.percent ? "80%" : "75%" });
+    for (const paper of model.papers) {
+      const page = samplePage(paper.width, paper.height ?? 40), rows = paper.rasterHeight ?? 40, top = paper.top ?? 0;
+      assert.equal(await printer.print(page, { paper }), true, paper.key);
+      assert.deepEqual(sim.size, { width: paper.width, height: rows }, paper.key);
+      assert.equal(sim.rows.length, rows);
+      const { data, stride } = raster.pack(page.dots, page.width, page.height);
+      for (let y = 0; y < rows; y++) {
+        const wanted = y >= top && y < top + page.height ? [...data.subarray((y - top) * stride, (y - top + 1) * stride)] : [];
+        assert.deepEqual(sim.rows[y], wanted.some(Boolean) ? wanted : [], `${paper.key}, row ${y}`);
+      }
+      assert.equal(sim.commands.at(-1), 0xf3);
+    }
+    await printer.close();
+  }));
+});
+
+test("newer niimbots: one that turns out to be another model says so", async () => {
+  // B1 and B1 Pro have the same Bluetooth name but not the same dots per mm.
+  for (const [key, number, expected] of [["niimbot_b1", 4097, "niimbot_b1_pro"], ["niimbot_b1_pro", 4098, "niimbot_b1"]]) {
+    const { setup, papers } = catalog.getModel(key), sim = niimbotSim(key, { number });
+    assert.equal((await new Printer(sim, setup, papers).start()).key, expected);
+    assert.ok(!sim.commands.includes(0x01));
+    await sim.close();
+  }
+  // A number nobody knows changes nothing.
+  const { setup, papers } = catalog.getModel("niimbot_n1"), sim = niimbotSim("niimbot_n1", { number: 9999 });
+  assert.equal(await new Printer(sim, setup, papers).start(), undefined);
+  await sim.close();
+});
+
+test("newer niimbots: lost rows, faults, silence and a lost connection stop the job and end it properly", async () => {
+  const run = async (key, options) => {
+    const { setup, papers, defaultPaper: paper } = catalog.getModel(key), sim = niimbotSim(key, options);
+    const printer = new Printer(sim, setup, papers);
+    await printer.start();
+    try { return await printer.print(samplePage(paper.width, paper.height), { paper }); }
+    catch (error) { return { code: error.code, last: sim.commands.at(-1) }; }
+    finally { await sim.close(); }
+  };
+  const on = (wanted, act) => (sim, command) => command === wanted && (act(sim), true);
+  // The B1 Pro's longer answer has other things where the others keep the error.
+  let asks = 0;
+  const longer = (sim, command) => command === 0xa3 && (sim.emit(pocket.niimbot(0xb3, [0, asks++ > 1 ? 1 : 0, 50, 0, 0, 0, 9, 0, 0, 0, 0])), true);
+  assert.deepEqual(await Promise.all([
+    run("niimbot_b1", { loseFrom: 100 }),
+    run("niimbot_b1_pro", { onPacket: on(0x13, (sim) => sim.emit(pocket.niimbot(0xdb, [2]))) }),
+    run("niimbot_m2_h", { onPacket: on(0xa3, (sim) => sim.emit(pocket.niimbot(0xb3, [0, 0, 50, 0, 0, 0, 1, 0, 0, 0]))) }),
+    run("niimbot_n1", { onPacket: on(0x03, () => {}) }),
+    run("niimbot_b1_pro", { onPacket: longer }),
+  ]), [...["short", "paper", "cover", "silent"].map((code) => ({ code, last: 0xf3 })), true]);
+  assert.equal((await run("niimbot_b2_pro", { onPacket: on(0xe3, (sim) => setTimeout(() => sim.close(), 5)) })).code, "lost");
+});
+
 // ---- Funny Print LX-D
 
 test("funny_lx session: CRC16 auth, battery, packet retransmit, confirmation and lost connection", async () => {

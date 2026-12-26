@@ -50,7 +50,7 @@
 | **Pocket and "cat" printers** | Tiny Print, Fun Print, iBleem, `GB01`–`GB03`, `GT01`, `MX05`–`MX11`, `MXW01`, `X6H`, `LX-D` | Bluetooth |
 | **YHK mini printers** | `YHK-xxxx`, anko JLR-79430 | Bluetooth, USB |
 | **Phomemo and Print Master** | `M02`, `M02S`, `M02 Pro`, `T02`, `M110`, `M120` | Bluetooth |
-| **NIIMBOT** | `D11`, `D11S`, `D110` | Bluetooth |
+| **NIIMBOT** | `B1`, `B1 Pro`, `B2 Pro`, `M2-H`, `N1`, `D11`, `D11S`, `D11_H`, `D110`, `D110_M` | Bluetooth |
 | **Label printers** | ToPrint `P1`, Eleph-label, Orgstra `S001`, XEasyLabel `HP6-C` | Bluetooth |
 | **Portable A4** | Luck Jingle, LuJiang, QiRui (`A40`–`A42`, `A49`, `D80`, `U8`) | Bluetooth |
 | **Receipt printers** | Most 58 mm and 80 mm ESC/POS printers | Bluetooth, USB |
@@ -117,6 +117,7 @@ Web Thermal Print is released under the [MIT License](LICENSE). It builds on:
 
 - [TiMini-Print](https://github.com/Dejniel/TiMini-Print) (Apache 2.0): most of the printer catalogue and drivers
 - [ESCPOS-ThermalPrinter-Android](https://github.com/DantSu/ESCPOS-ThermalPrinter-Android) (MIT): receipt printer commands
+- [niimbot-web-bluetooth](https://github.com/iscarelli/niimbot-web-bluetooth) (MIT): newer NIIMBOT printers and their label sizes
 - [Cat-Printer](https://github.com/NaitLee/Cat-Printer) (CC0 files only): extra model names
 
 Their full licences are in [`licences/`](licences/). This is an independent project, not connected with any printer maker. Product names belong to their owners.

@@ -1,6 +1,9 @@
 // Phomemo and Print Master, NIIMBOT, and Funny Print's LX-D printers.
 // Ported from TiMini-Print, Copyright 2026 Daniel Banecki, Apache License 2.0 (see licences/).
 // Changed: rewritten in JavaScript for the browser, black and white only, one page per job.
+// Newer NIIMBOT printers (B1, B1 Pro, B2 Pro, M2-H, N1, D11_H, D110_M), their battery and the check that
+// every row arrived follow niimbot-web-bluetooth, Copyright 2026 iscarelli, MIT License (see licences/).
+// Changed: made to fit this project's drivers, one page per job, and an incomplete label is an error.
 (() => {
   "use strict";
   const TP = globalThis.WebThermalPrint;
@@ -186,7 +189,11 @@
     }
   }
 
-  // ---- NIIMBOT D11 and D110
+  // ---- NIIMBOT
+  // setup.variant: d11_v1, d110 or d11_auto for the first ones, and b1 or v4 for the newer ones.
+
+  const isNewer = (variant) => variant === "b1" || variant === "v4";
+  const NIIMBOT_WRITE = 180; // bytes; newer printers want whole packets in each write
 
   function niimbot(command, data = [1]) {
     const checksum = data.reduce((sum, b) => sum ^ b, command ^ data.length);
@@ -214,10 +221,21 @@
   }
   const answer = (bytes, command) => new NiimbotReader().push(bytes).find((packet) => packet.command === command);
 
-  function niimbotRows({ dots, width, height }) {
+  // newer: one count for the whole row, and never a list of single dots. bundle: several rows in each write.
+  function niimbotRows({ dots, width, height }, { newer = false, bundle = false } = {}) {
     const { data, stride } = raster.pack(dots, width, height);
     const steps = [];
-    const third = Math.floor(width / 24);
+    const third = newer ? 0 : Math.floor(width / 24), most = newer ? 200 : 255;
+    let block = [], size = 0;
+    const flush = () => {
+      if (size) steps.push(send(join(...block)));
+      block = []; size = 0;
+    };
+    const add = (packet) => {
+      if (!bundle || size + packet.length > NIIMBOT_WRITE) flush();
+      block.push(packet);
+      size += packet.length;
+    };
     for (let y = 0; y < height;) {
       const row = data.subarray(y * stride, (y + 1) * stride);
       let repeat = 1;
@@ -226,20 +244,40 @@
       for (let x = 0; x < width; x++) if (dots[y * width + x]) black.push(x);
       const counts = third && stride <= third * 3 ? [0, 0, 0] : [0, black.length & 255, black.length >> 8];
       if (third && stride <= third * 3) for (const x of black) counts[Math.floor((x >> 3) / third)]++;
-      for (let done = 0; done < repeat; done += 255) {
-        const where = be16(y + done), n = Math.min(255, repeat - done);
-        steps.push(send(
-          !black.length ? niimbot(0x84, [...where, n])
-            : black.length <= 6 ? niimbot(0x83, [...where, ...counts, n, ...black.flatMap(be16)])
-              : niimbot(0x85, [...where, ...counts, n, ...row]),
-        ));
+      for (let done = 0; done < repeat; done += most) {
+        const where = be16(y + done), n = Math.min(most, repeat - done);
+        add(!black.length ? niimbot(0x84, [...where, n])
+          : black.length <= 6 && !newer ? niimbot(0x83, [...where, ...counts, n, ...black.flatMap(be16)])
+            : niimbot(0x85, [...where, ...counts, n, ...row]));
       }
       y += repeat;
     }
+    flush();
     return steps;
   }
 
+  function buildNewerNiimbot(job) {
+    const question = (command, data, reply, extra) =>
+      ask(niimbot(command, data), (b) => Boolean(answer(b, reply)), { required: true, ...extra });
+    const { width, height } = job.page;
+    const size = [...be16(height), ...be16(width), ...be16(1)];
+    const b1 = job.variant === "b1";
+    return [
+      question(0x21, [job.density ?? 3], 0x31),
+      question(0x23, [1], 0x33),
+      question(0x01, [...be16(1), 0, 0, 0, 0, 0, ...(b1 ? [] : [1, 0])], 0x02, { ms: 2000 }),
+      b1 ? question(0x03, [1], 0x04) : question(0xa3, [1], 0xb3, { ms: 100, required: false }),
+      question(0x13, b1 ? size : [...size, 0, 0, 0, 0, 0, 0, 0], 0x14, { ms: 2000 }),
+      ...niimbotRows(job.page, { newer: true, bundle: job.setup.bundle }),
+      question(0xe3, [1], 0xe4, { ms: 10_000, rows: height }),
+      // Ending the job any sooner cuts the label off.
+      question(0xa3, [1], 0xb3, { every: 200, within: 25_000, good: (b) => be16value(answer(b, 0xb3).data) >= 1, fault: () => "stuck" }),
+      question(0xf3, [1], 0xf4, { ms: 2500, final: true }),
+    ];
+  }
+
   function buildNiimbot(job) {
+    if (isNewer(job.variant)) return buildNewerNiimbot(job);
     const question = (command, data, reply, extra) =>
       ask(niimbot(command, data), (b) => Boolean(answer(b, reply)), { required: true, good: (b) => answer(b, reply).data[0] === 1, ...extra });
     const old = job.variant === "d11_v1";
@@ -253,7 +291,7 @@
       question(0x13, old ? be16(height) : [...be16(height), ...be16(width)], 0x14, { ms: 10_000 }),
       question(0x15, be16(1), 0x16),
       ...niimbotRows(job.page),
-      question(0xe3, [1], 0xe4, { ms: 10_000 }),
+      question(0xe3, [1], 0xe4, { ms: 10_000, rows: height }),
       old
         ? wait(null, { is: "page", ms: 5000 })
         : question(0xa3, [1], 0xb3, { every: 300, within: 5000, good: (b) => be16value(answer(b, 0xb3).data) >= 1 }),
@@ -262,15 +300,34 @@
   }
   const be16value = (data) => (data.length >= 2 ? (data[0] << 8) | data[1] : 0);
 
+  // The number a printer gives for its model, from its answer to 40 08.
+  const askModel = niimbot(0x40, [8]);
+  function modelNumber(bytes) {
+    const data = answer(bytes, 0x48)?.data;
+    return data?.length ? (data[0] << 8) | (data[1] ?? 0) : null;
+  }
+
+  // From 0 to 100, or null. Most printers give 0 to 4, and a few a percentage.
+  function niimbotCharge(command, data, percent) {
+    const at = command === 0xd9 && data.length >= 9 ? 2 : command === 0xdd ? { 10: 9, 13: 10, 19: 16 }[data.length] : undefined;
+    const value = data[at];
+    return value === undefined || value > (percent ? 100 : 4) ? null : percent ? value : value * 25;
+  }
+
   class NiimbotSession extends Session {
     #reader = new NiimbotReader();
     #page = 0;
+    #row = null; // the last row it says it has. Not every model says
     #beat = null;
 
     receive(bytes) {
       for (const { command, data } of this.#reader.push(bytes)) {
         if (command === 0xe0) this.#page = Math.max(this.#page, be16value(data));
-        const code = command === 0xdb ? data[0] : command === 0xb3 && data.length >= 7 ? data[6] : 0;
+        if (command === 0xd3 && data.length >= 2) this.#row = Math.max(this.#row ?? 0, be16value(data));
+        const charge = niimbotCharge(command, data, this.setup.percent);
+        if (charge !== null) this.status = { battery: `${charge}%` };
+        const hasError = isNewer(this.setup.variant) ? data.length === 10 : data.length >= 7;
+        const code = command === 0xdb ? data[0] : command === 0xb3 && hasError ? data[6] : 0;
         if (code && this.link.guarded) this.link.report({ 1: "cover", 2: "paper", 3: "battery", 7: "hot", 14: "ribbon", 17: "ribbon", 18: "ribbon" }[code] ?? "unknown");
       }
     }
@@ -280,16 +337,29 @@
     }
     async start() {
       const connected = (await this.#question(0xc1, [1], 0xc2))?.[0];
-      let version = { 1: 0, 2: 1 }[connected];
-      if (connected === 3) {
+      const newer = isNewer(this.setup.variant);
+      if (newer) await this.#question(0xa5, [1], 0xb5);
+      const number = await this.link.ask(askModel, (b) => modelNumber(b) !== null, 600);
+      const model = number && TP.catalog.niimbotModel(modelNumber(number));
+      if (model && model.setup !== this.setup) return { model };
+      if (this.setup.variant === "b1") {
+        // Without these questions a B1 takes the whole job and never prints it.
+        for (const what of [0x0b, 0x0d, 0x0a, 0x07, 0x03, 0x0c, 0x09]) {
+          await this.link.ask(niimbot(0x40, [what]), (b) => new NiimbotReader().push(b).length > 0, 600);
+        }
+      }
+      let version = newer ? 4 : { 1: 0, 2: 1 }[connected];
+      if (connected === 3 && !newer) {
         const about = await this.#question(0xa5, [1], 0xb5);
         const n = about?.length > 12 ? about[11] * 100 + about[12] : 0;
         version = n >= 204 && n < 300 ? 3 : n >= 302 ? 5 : n >= 300 ? 4 : 2;
       }
-      // It drops the connection if nobody talks to it.
+      // It drops the connection if nobody talks to it. The answer has the battery in it.
+      const beat = niimbot(0xdc, [version >= 3 ? 4 : 1]);
+      await this.link.ask(beat, (b) => new NiimbotReader().push(b).length > 0, 600);
       this.#beat = setInterval(() => {
         if (this.link.closed) clearInterval(this.#beat);
-        else if (!this.link.guarded) this.link.send(niimbot(0xdc, [version >= 3 ? 4 : 1])).catch(() => {});
+        else if (!this.link.guarded) this.link.send(beat).catch(() => {});
       }, 2000);
       this.#beat.unref?.();
       if (this.setup.variant !== "d11_auto") return undefined;
@@ -301,6 +371,7 @@
     }
     async run(steps) {
       this.#page = 0;
+      this.#row = null;
       this.confirmed = false;
       try {
         for (const step of steps) {
@@ -308,6 +379,8 @@
           else if (step.is === "page") {
             if (!this.#page && !(await this.link.wait(() => this.#page > 0, step.ms))) throw new PrinterError("silent");
           } else await this.exchange(step);
+          // It says a label is done even when some of it got lost on the way.
+          if (step.rows && this.#row !== null && this.#row < step.rows - 1) throw new PrinterError("short");
         }
       } catch (error) {
         if (!this.link.closed) {
@@ -433,11 +506,14 @@
   };
   TP.drivers.niimbot = {
     build: buildNiimbot, Session: NiimbotSession,
-    ble: { service: "e7810a71-73ae-499d-8c15-faa9aef0c3f2", needs: "e7810a71-73ae-499d-8c15-faa9aef0c3f2", packet: 20, delay: 10 },
+    ble: ({ variant }) => ({
+      service: "e7810a71-73ae-499d-8c15-faa9aef0c3f2", needs: "e7810a71-73ae-499d-8c15-faa9aef0c3f2",
+      packet: isNewer(variant) ? NIIMBOT_WRITE : 20, delay: 10,
+    }),
   };
   TP.drivers.funny_lx = {
     build: buildLx, Session: LxSession,
     ble: { service: uuid("ffe6"), write: uuid("ffe1"), notify: uuid("ffe2"), needs: uuid("ffe6"), packet: 100, delay: 0 },
   };
-  TP.pocket = { ReplyReader, NiimbotReader, niimbot, crc16 };
+  TP.pocket = { ReplyReader, NiimbotReader, niimbot, askModel, modelNumber, crc16 };
 })();

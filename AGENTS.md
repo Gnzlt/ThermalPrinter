@@ -10,7 +10,7 @@ Live at <https://gnzlt.com/WebThermalPrint/>.
 - **No dependencies and no build step.** Plain HTML, CSS and JavaScript. Prefer the smallest solution that works.
 - **This repository is public.** Never commit local reference material or personal data. What to keep out is listed in `.git/info/exclude` on the owner's computer, so check `git status` before `git add`.
 - **Nothing leaves the browser.** Keep the strict Content Security Policy in `site/index.html` (`connect-src 'none'`, `require-trusted-types-for 'script'`).
-- **Keep the code clear of GPL.** Cat-Printer is GPL: only `printer_lib/models.py` and `printer_lib/commander.py` (both CC0) may be used. TiMini-Print is Apache 2.0 and ESCPOS-ThermalPrinter-Android is MIT: ported files need a header with the credit and what changed. This project's own code is MIT.
+- **Keep the code clear of GPL.** Cat-Printer is GPL: only `printer_lib/models.py` and `printer_lib/commander.py` (both CC0) may be used. TiMini-Print is Apache 2.0, and ESCPOS-ThermalPrinter-Android and niimbot-web-bluetooth are MIT: ported files need a header with the credit and what changed. This project's own code is MIT.
 - **Don't claim more than was tested.** Only a YHK mini printer (anko JLR-79430) has been tested on real hardware. Everything else must stay clearly marked as not tested on a real printer until verified.
 
 ## Commands
@@ -35,7 +35,7 @@ Refresh the catalogue and fixtures only when TiMini-Print changes. The current d
 | `site/core.js` | Shared by all drivers: errors, `Link` (pause, credits, waiting for replies), paper layout, `Session`, `Printer` |
 | `site/zlib.js` | Small compressor for printers with a 1 KB window |
 | `site/models.js` | Generated: 144 models, their setups, papers and name rules |
-| `site/catalog.js` | Name matching, choosing the model for a new connection (`chooseModel`), model search, generic ESC/POS receipts, YHK and Cat-Printer extras |
+| `site/catalog.js` | Name matching, choosing the model for a new connection (`chooseModel`), model search, generic ESC/POS receipts, YHK, newer NIIMBOT and Cat-Printer extras |
 | `site/drivers/yhk.js` | YHK mini printers (Jieli chipset). See [PROTOCOL.md](PROTOCOL.md) |
 | `site/drivers/cat.js` | Cat printers: `tiny`, `tiny_prefixed`, `v5g`, `v5x`, `v5c` |
 | `site/drivers/escpos.js` | Receipt printers, ToPrint ESC, plain InstaPrint |
@@ -68,6 +68,8 @@ Refresh the catalogue and fixtures only when TiMini-Print changes. The current d
 - **YHK sends paced bands, unlike TiMini-Print.** The printer drops bytes when its buffer fills and then needs a power cycle. Never send it a whole picture at once, and keep its bytes exactly as they are. `instaprint_core` in `escpos.js` exists to match the reference; YHK printers must use `yhk.js`.
 - **`zlib.js` instead of `CompressionStream`:** the browser's version looks back 32 KB, which these printers can't. Its output can't match Python's byte for byte, so fixtures hold uncompressed rows.
 - **Asking the printer what it is comes last.** A printer that doesn't know a question may print it as text, so `chooseModel()` never asks when the user picked a model or the name settles it.
+- **A NIIMBOT printer can overrule the model you picked.** The B1 and B1 Pro share a name but not their dots per mm, and these printers can safely be asked. `Session.start()` then returns `{ model }` and `attachPrinter()` starts again with that one.
+- **Newer NIIMBOT printers (`b1` and `v4`) differ from the D11 and D110 on purpose.** Each write holds whole packets, only models marked `bundle` take several at once, and a B1 prints nothing unless it's asked about itself first. They say a label is done even when rows got lost, so the `0xD3` row count is checked. One label per job, because the D110 and N1 ignore the rest.
 - **Script addresses get `?v=<commit>` and the offline cache is per version.** Cloudflare lets browsers keep scripts for 4 hours but never the page, so without this a new page would run old scripts. In the repository `sw.js` says `dev`, which always asks the network first.
 - **`sw.js` checks fingerprints before storing anything.** Cloudflare also keeps `sw.js` itself for a while, and the server ignores `?v=`, so an old `sw.js` once stored a new page with old scripts. Publishing now writes the hash of every script and style into `sw.js`, and an install that doesn't match is dropped. Images aren't hashed because a proxy may recompress them, nor the page because Cloudflare adds a script to it.
 - **Browsers hide the Bluetooth address, packet size and advertising data.** That's why some models can't be told apart by name alone and why packets are kept capped at 180 bytes (or 20 bytes with **Small Bluetooth packets**).

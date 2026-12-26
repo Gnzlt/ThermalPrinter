@@ -325,6 +325,13 @@
     return Boolean(hit);
   }
 
+  // Asks a NIIMBOT printer which model it is. Resolves to null if it doesn't say or isn't a known one.
+  async function probeNiimbot(services) {
+    const { askModel, modelNumber } = TP.pocket;
+    const number = await probeChannel(services, bleConfigFor({ family: "niimbot" }), askModel, modelNumber, 600);
+    return number ? TP.catalog.niimbotModel(number) : null;
+  }
+
   // Reads optional GATT Device Information model string (0x180A / 0x2A24) when available.
   async function readDeviceModelString(services) {
     const info = services.find((s) => s.uuid === uuid("180a"));
@@ -343,6 +350,10 @@
   async function narrowBle(services, candidates, hasPreferredService) {
     const strict = candidates.filter((m) => bleConfigFor(m.setup).needs && hasPreferredService(m.setup));
     if (strict.length === 1) return strict;
+    if (strict.length && strict.every((m) => m.setup.family === "niimbot")) {
+      const model = await probeNiimbot(services);
+      return model ? [model] : strict;
+    }
     const yhk = candidates.find((m) => m.setup.family === "yhk");
     if (yhk && (await probeYhk(services))) return [yhk];
     const families = new Set(candidates.map((m) => m.setup.family));
@@ -364,9 +375,9 @@
     }
     // 2. Vendor-specific GATT services with harmless read-only probes.
     if (hasSvc("e7810a71-73ae-499d-8c15-faa9aef0c3f2")) {
-      const ok = await probeChannel(services, TP.drivers.niimbot.ble, TP.pocket.niimbot(0xc1, [1]),
+      const ok = await probeChannel(services, bleConfigFor({ family: "niimbot" }), TP.pocket.niimbot(0xc1, [1]),
         (b) => TP.core.includes(b, [0x55, 0x55, 0xc2]) ? true : null, 450);
-      if (ok) return "niimbot_d11";
+      if (ok) return (await probeNiimbot(services))?.key ?? "niimbot_d11";
     }
     if (hasSvc(uuid("ffe6"))) {
       const ok = await probeChannel(services, TP.drivers.funny_lx.ble, [0x5a, 0x01, 0],

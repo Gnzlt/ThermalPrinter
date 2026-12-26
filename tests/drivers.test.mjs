@@ -82,6 +82,18 @@ test("YHK names go to yhk.js first with ToPrint as the alternative", () => {
   assert.deepEqual(catalog.matchDeviceName("CorePrint-01").map((m) => m.key), ["instaprint_ctp500_coreprint"]);
 });
 
+test("newer NIIMBOT names win over similar ones, and B1 can be either of two", () => {
+  const keys = (name) => catalog.matchDeviceName(name).map((m) => m.key);
+  assert.deepEqual(keys("B1-H1234"), ["niimbot_b1", "niimbot_b1_pro"]);
+  for (const [name, key] of [
+    ["B2 Pro-I304050285", "b2_pro"], ["M2_H-H107060027", "m2_h"], ["N1-H324110115", "n1"],
+    ["D11_H-H225012706", "d11_h"], ["D110_M-H822021655", "d110_m"],
+  ]) assert.deepEqual(keys(name), [`niimbot_${key}`], name);
+  assert.ok(keys("D110-FC06023035").includes("niimbot_d110"));
+  assert.ok(keys("D11_F1234").includes("niimbot_d11"));
+  assert.ok(keys("M2").every((key) => key !== "niimbot_m2_h"));
+});
+
 test("Cat-Printer CC0 extras (_ZZ00, MXTP) and generic receipt setups work", () => {
   assert.deepEqual(catalog.matchDeviceName("_ZZ00-1").map((m) => m.key), ["cat_zz00"]);
   assert.deepEqual(catalog.matchDeviceName("MXTP-01").map((m) => m.key), ["cat_mxtp"]);

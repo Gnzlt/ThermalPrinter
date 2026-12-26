@@ -255,6 +255,12 @@ test("BLE auto-detection probes YHK, V5X/V5G, Device Information and unknown pro
   nChar.writeValueWithoutResponse = async () => { nChar.fire(pocket.niimbot(0xc2, [2])); };
   const nServices = [{ uuid: "e7810a71-73ae-499d-8c15-faa9aef0c3f2", characteristics: [nChar] }];
   assert.equal(await transports.identifyUnknownBle(nServices), "niimbot_d11");
+
+  // The newer ones say which model they are, which also tells the B1 from the B1 Pro
+  nChar.writeValueWithoutResponse = async (bytes) => {
+    nChar.fire(bytes[0] === 3 ? pocket.niimbot(0xc2, [1]) : pocket.niimbot(0x48, [0x10, 0x01]));
+  };
+  assert.equal(await transports.identifyUnknownBle(nServices), "niimbot_b1_pro");
 });
 
 test("USB/Serial stream auto-detection identifies YHK, Eleph, 80 mm ESC/POS and skips unidirectional USB", async () => {

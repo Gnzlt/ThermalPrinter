@@ -16,6 +16,7 @@
     cancelled: "Printing stopped.",
     silent: "The printer isn't answering. Check that it's switched on.",
     stuck: "The printer stopped responding part-way. Turn it off and on again, then reconnect.",
+    short: "Part of the print didn’t reach the printer, so it may be cut short. Move closer and try again.",
     refused: "The printer refused the job. Check that the right model is chosen.",
     unknown: "The printer reported an error.",
   };
@@ -297,8 +298,10 @@
     get canStop() { return this.#session.canStop ?? TP.drivers[this.setup.family].canStop ?? false; }
 
     // Some printers say what they are once connected, which changes the setup or the paper sizes.
+    // Resolves to a model if it turns out to be that one instead. This printer can't be used then.
     async start() {
-      const { setup, resize } = (await this.#session.start()) ?? {};
+      const { setup, resize, model } = (await this.#session.start()) ?? {};
+      if (model) return model;
       if (setup) this.setup = this.#session.setup = setup;
       if (resize) this.papers = this.papers.map(resize);
     }
